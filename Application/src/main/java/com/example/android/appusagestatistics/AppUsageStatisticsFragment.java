@@ -18,13 +18,12 @@ package com.example.android.appusagestatistics;
 
 import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.support.v4.app.Fragment;
-import android.support.v7.widget.RecyclerView;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -35,6 +34,11 @@ import android.widget.Button;
 import android.widget.Spinner;
 import android.widget.SpinnerAdapter;
 import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -77,7 +81,7 @@ public class AppUsageStatisticsFragment extends Fragment {
         super.onCreate(savedInstanceState);
 
         mUsageStatsManager = (UsageStatsManager) getActivity()
-                .getSystemService("usagestats"); //Context.USAGE_STATS_SERVICE
+                .getSystemService(Context.USAGE_STATS_SERVICE);
     }
 
     @Override
@@ -87,7 +91,7 @@ public class AppUsageStatisticsFragment extends Fragment {
     }
 
     @Override
-    public void onViewCreated(View rootView, Bundle savedInstanceState) {
+    public void onViewCreated(@NonNull View rootView, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(rootView, savedInstanceState);
 
         mUsageListAdapter = new UsageListAdapter();
@@ -109,9 +113,8 @@ public class AppUsageStatisticsFragment extends Fragment {
                 StatsUsageInterval statsUsageInterval = StatsUsageInterval
                         .getValue(strings[position]);
                 if (statsUsageInterval != null) {
-                    List<UsageStats> usageStatsList =
-                            getUsageStatistics(statsUsageInterval.mInterval);
-                    Collections.sort(usageStatsList, new LastTimeLaunchedComparatorDesc());
+                    List<UsageStats> usageStatsList = getUsageStatistics(statsUsageInterval.mInterval);
+                    Collections.sort(usageStatsList, new TotalTimeUsedComparatorDesc());
                     updateAppsList(usageStatsList);
                 }
             }
@@ -168,8 +171,10 @@ public class AppUsageStatisticsFragment extends Fragment {
     void updateAppsList(List<UsageStats> usageStatsList) {
         List<CustomUsageStats> customUsageStatsList = new ArrayList<>();
         for (int i = 0; i < usageStatsList.size(); i++) {
+            UsageStats stats = usageStatsList.get(i);
+            if (stats.getTotalTimeInForeground() <= 0) continue;
             CustomUsageStats customUsageStats = new CustomUsageStats();
-            customUsageStats.usageStats = usageStatsList.get(i);
+            customUsageStats.usageStats = stats;
             try {
                 Drawable appIcon = getActivity().getPackageManager()
                         .getApplicationIcon(customUsageStats.usageStats.getPackageName());
@@ -185,6 +190,15 @@ public class AppUsageStatisticsFragment extends Fragment {
         mUsageListAdapter.setCustomUsageStatsList(customUsageStatsList);
         mUsageListAdapter.notifyDataSetChanged();
         mRecyclerView.scrollToPosition(0);
+    }
+    /**
+     * The {@link Comparator} to sort a collection of {@link UsageStats} sorted by the total time
+     * total time the app was used in the descendant order.
+     */
+    private static class TotalTimeUsedComparatorDesc implements Comparator<UsageStats> {
+        @Override    public int compare(UsageStats left, UsageStats right) {
+            return Long.compare(right.getTotalTimeInForeground(), left.getTotalTimeInForeground());
+        }
     }
 
     /**

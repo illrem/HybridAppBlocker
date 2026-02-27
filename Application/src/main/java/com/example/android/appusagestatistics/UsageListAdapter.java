@@ -16,18 +16,21 @@
 
 package com.example.android.appusagestatistics;
 
-import android.support.v7.widget.RecyclerView;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.RecyclerView;
+
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Provide views to RecyclerView with the directory entries.
@@ -35,7 +38,7 @@ import java.util.List;
 public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.ViewHolder> {
 
     private List<CustomUsageStats> mCustomUsageStatsList = new ArrayList<>();
-    private DateFormat mDateFormat = new SimpleDateFormat();
+    private final DateFormat mDateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
 
     /**
      * Provide a reference to the type of views that you are using (custom ViewHolder)
@@ -68,19 +71,27 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
     public UsageListAdapter() {
     }
 
+    @NonNull
     @Override
-    public ViewHolder onCreateViewHolder(ViewGroup viewGroup, int viewType) {
+    public ViewHolder onCreateViewHolder(@NonNull ViewGroup viewGroup, int viewType) {
         View v = LayoutInflater.from(viewGroup.getContext())
                 .inflate(R.layout.usage_row, viewGroup, false);
         return new ViewHolder(v);
     }
 
     @Override
-    public void onBindViewHolder(ViewHolder viewHolder, final int position) {
+    public void onBindViewHolder(@NonNull ViewHolder viewHolder, final int position) {
         viewHolder.getPackageName().setText(
                 mCustomUsageStatsList.get(position).usageStats.getPackageName());
-        long lastTimeUsed = mCustomUsageStatsList.get(position).usageStats.getLastTimeUsed();
-        viewHolder.getLastTimeUsed().setText(mDateFormat.format(new Date(lastTimeUsed)));
+
+        //long lastTimeUsed = mCustomUsageStatsList.get(position).usageStats.getLastTimeUsed();
+        //viewHolder.getLastTimeUsed().setText(mDateFormat.format(new Date(lastTimeUsed)));
+
+        long totalTimeMs = mCustomUsageStatsList.get(position).usageStats.getTotalTimeInForeground();
+        String duration = android.text.format.DateUtils.formatElapsedTime(totalTimeMs / 1000);
+        viewHolder.getLastTimeUsed().setText(duration);
+
+
         viewHolder.getAppIcon().setImageDrawable(mCustomUsageStatsList.get(position).appIcon);
     }
 
