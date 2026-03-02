@@ -42,7 +42,7 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
     private OnGroupChangeListener mOnGroupChangeListener;
 
     public interface OnGroupChangeListener {
-        void onGroupChanged();
+        void onGroupChanged(CustomUsageStats customUsageStats);
     }
 
     /**
@@ -132,7 +132,7 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
                 }
                 notifyItemChanged(position);
                 if (mOnGroupChangeListener != null) {
-                    mOnGroupChangeListener.onGroupChanged();
+                    mOnGroupChangeListener.onGroupChanged(customUsageStats);
                 }
             }
         });

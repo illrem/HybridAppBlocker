@@ -20,6 +20,7 @@ import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
@@ -61,6 +62,7 @@ import java.util.concurrent.Executors;
 public class AppUsageStatisticsFragment extends Fragment {
 
     private static final String TAG = AppUsageStatisticsFragment.class.getSimpleName();
+    private static final String PREFS_NAME = "AppGroups";
 
     //VisibleForTesting for variables below
     UsageStatsManager mUsageStatsManager;
@@ -135,7 +137,8 @@ public class AppUsageStatisticsFragment extends Fragment {
         mUsageListAdapter = new UsageListAdapter();
         mUsageListAdapter.setOnGroupChangeListener(new UsageListAdapter.OnGroupChangeListener() {
             @Override
-            public void onGroupChanged() {
+            public void onGroupChanged(CustomUsageStats customUsageStats) {
+                saveGroup(customUsageStats.usageStats.getPackageName(), customUsageStats.group);
                 updateGroupTotals();
                 syncBlockedApps();
             }
@@ -190,6 +193,23 @@ public class AppUsageStatisticsFragment extends Fragment {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
+    }
+
+    private void saveGroup(String packageName, CustomUsageStats.Group group) {
+        if (getActivity() == null) return;
+        SharedPreferences prefs = getActivity().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putString(packageName, group.name()).apply();
+    }
+
+    private CustomUsageStats.Group getSavedGroup(String packageName) {
+        if (getActivity() == null) return CustomUsageStats.Group.NONE;
+        SharedPreferences prefs = getActivity().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        String groupName = prefs.getString(packageName, CustomUsageStats.Group.NONE.name());
+        try {
+            return CustomUsageStats.Group.valueOf(groupName);
+        } catch (IllegalArgumentException e) {
+            return CustomUsageStats.Group.NONE;
+        }
     }
 
     private void syncBlockedApps() {
@@ -266,6 +286,7 @@ public class AppUsageStatisticsFragment extends Fragment {
 
                     CustomUsageStats customUsageStats = new CustomUsageStats();
                     customUsageStats.usageStats = stats;
+                    customUsageStats.group = getSavedGroup(stats.getPackageName());
                     try {
                         Drawable appIcon = getActivity().getPackageManager()
                                 .getApplicationIcon(customUsageStats.usageStats.getPackageName());
@@ -352,6 +373,7 @@ public class AppUsageStatisticsFragment extends Fragment {
 
             CustomUsageStats customUsageStats = new CustomUsageStats();
             customUsageStats.usageStats = stats;
+            customUsageStats.group = getSavedGroup(stats.getPackageName());
             try {
                 Drawable appIcon = getActivity().getPackageManager()
                         .getApplicationIcon(customUsageStats.usageStats.getPackageName());

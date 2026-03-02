@@ -8,6 +8,7 @@ import android.app.usage.UsageStats;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -28,6 +29,7 @@ public class AppBlockService extends Service {
 
     private static final String TAG = "AppBlockService";
     private static final String CHANNEL_ID = "AppBlockServiceChannel";
+    private static final String PREFS_NAME = "AppGroups";
     private static final long CHECK_INTERVAL = 500;
     private Handler mHandler = new Handler(Looper.getMainLooper());
     private static Set<String> sBlockedPackages = new HashSet<>();
@@ -58,9 +60,21 @@ public class AppBlockService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        loadSettings();
         createNotificationChannel();
         startForeground(1, getNotification());
         Log.d(TAG, "Service Created and started in foreground");
+    }
+
+    private void loadSettings() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Set<String> blocked = prefs.getStringSet("blocked_packages", null);
+        if (blocked != null) sBlockedPackages = new HashSet<>(blocked);
+        
+        Set<String> blue = prefs.getStringSet("blue_packages", null);
+        if (blue != null) sBluePackages = new HashSet<>(blue);
+        
+        sOutrightBlock = prefs.getBoolean("outright_block", true);
     }
 
     @Override
