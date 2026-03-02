@@ -53,6 +53,13 @@
             android:text="@string/refresh" />
     </LinearLayout>
 
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/switch_block_mode"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Outright Block / Dynamic Block"
+        android:padding="8dp" />
+
     <LinearLayout
         android:id="@+id/group_totals_container"
         android:layout_width="match_parent"

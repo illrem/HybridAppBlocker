@@ -33,6 +33,7 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CompoundButton;
 import android.widget.Spinner;
 import android.widget.SpinnerAdapter;
 import android.widget.TextView;
@@ -40,6 +41,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.widget.SwitchCompat;
 import androidx.fragment.app.Fragment;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -68,6 +70,7 @@ public class AppUsageStatisticsFragment extends Fragment {
     Button mOpenUsageSettingButton;
     Button mRefreshButton;
     Spinner mSpinner;
+    SwitchCompat mBlockModeSwitch;
 
     private View mGroupTotalsContainer;
     private TextView mRedGroupTotalTextView;
@@ -150,6 +153,18 @@ public class AppUsageStatisticsFragment extends Fragment {
             }
         });
 
+        mBlockModeSwitch = (SwitchCompat) rootView.findViewById(R.id.switch_block_mode);
+        mBlockModeSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                // If checked, it's Dynamic Block (checked = right side). 
+                // Using "checked = dynamic" for clarity.
+                AppBlockService.setOutrightBlock(!isChecked);
+                String mode = isChecked ? "Dynamic Block (Red < Blue)" : "Outright Block";
+                Toast.makeText(getActivity(), "Mode: " + mode, Toast.LENGTH_SHORT).show();
+            }
+        });
+
         mGroupTotalsContainer = rootView.findViewById(R.id.group_totals_container);
         mRedGroupTotalTextView = rootView.findViewById(R.id.textview_red_group_total);
         mBlueGroupTotalTextView = rootView.findViewById(R.id.textview_blue_group_total);
@@ -179,13 +194,17 @@ public class AppUsageStatisticsFragment extends Fragment {
 
     private void syncBlockedApps() {
         Set<String> blockedPackages = new HashSet<>();
+        Set<String> bluePackages = new HashSet<>();
         List<CustomUsageStats> list = mUsageListAdapter.getCustomUsageStatsList();
         for (CustomUsageStats stats : list) {
             if (stats.group == CustomUsageStats.Group.RED) {
                 blockedPackages.add(stats.usageStats.getPackageName());
+            } else if (stats.group == CustomUsageStats.Group.BLUE) {
+                bluePackages.add(stats.usageStats.getPackageName());
             }
         }
         AppBlockService.setBlockedPackages(blockedPackages);
+        AppBlockService.setBluePackages(bluePackages);
     }
 
     private void updateGroupTotals() {
