@@ -29,8 +29,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Provide views to RecyclerView with the directory entries.
@@ -38,7 +40,7 @@ import java.util.Locale;
 public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.ViewHolder> {
 
     private List<CustomUsageStats> mCustomUsageStatsList = new ArrayList<>();
-    private final DateFormat mDateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+    private Map<String, Long> mAggregatedTimes = new HashMap<>();
     private OnGroupChangeListener mOnGroupChangeListener;
 
     public interface OnGroupChangeListener {
@@ -97,12 +99,12 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
     @Override
     public void onBindViewHolder(@NonNull ViewHolder viewHolder, final int position) {
         final CustomUsageStats customUsageStats = mCustomUsageStatsList.get(position);
-        viewHolder.getPackageName().setText(
-                customUsageStats.usageStats.getPackageName());
+        String pkg = customUsageStats.usageStats.getPackageName();
+        viewHolder.getPackageName().setText(pkg);
 
-        long totalTimeMs = customUsageStats.usageStats.getTotalTimeInForeground();
-        String duration = android.text.format.DateUtils.formatElapsedTime(totalTimeMs / 1000);
-        viewHolder.getLastTimeUsed().setText(duration);
+        long totalTimeMs = mAggregatedTimes.containsKey(pkg) ? mAggregatedTimes.get(pkg) : 0;
+        String duration = formatMillis(totalTimeMs);
+        viewHolder.getLastTimeUsed().setText("Total time used: " + duration);
 
         viewHolder.getAppIcon().setImageDrawable(customUsageStats.appIcon);
 
@@ -138,6 +140,11 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
         });
     }
 
+    private String formatMillis(long millis) {
+        long seconds = millis / 1000;
+        return String.format("%d:%02d", seconds / 60, seconds % 60);
+    }
+
     @Override
     public int getItemCount() {
         return mCustomUsageStatsList.size();
@@ -145,6 +152,10 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
 
     public void setCustomUsageStatsList(List<CustomUsageStats> customUsageStats) {
         mCustomUsageStatsList = customUsageStats;
+    }
+
+    public void setAggregatedTimes(Map<String, Long> aggregatedTimes) {
+        mAggregatedTimes = aggregatedTimes;
     }
 
     public List<CustomUsageStats> getCustomUsageStatsList() {

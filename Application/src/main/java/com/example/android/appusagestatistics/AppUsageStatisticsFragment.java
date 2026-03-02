@@ -50,8 +50,10 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -63,6 +65,8 @@ public class AppUsageStatisticsFragment extends Fragment {
 
     private static final String TAG = AppUsageStatisticsFragment.class.getSimpleName();
     private static final String PREFS_NAME = "AppGroups";
+    private static final String PREF_OUTRIGHT_BLOCK = "outright_block";
+    private static final String PREF_INTERVAL = "stats_interval";
 
     //VisibleForTesting for variables below
     UsageStatsManager mUsageStatsManager;
@@ -157,12 +161,20 @@ public class AppUsageStatisticsFragment extends Fragment {
         });
 
         mBlockModeSwitch = (SwitchCompat) rootView.findViewById(R.id.switch_block_mode);
+        
+        // Restore saved block mode
+        SharedPreferences prefs = getActivity().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean outrightBlock = prefs.getBoolean(PREF_OUTRIGHT_BLOCK, true);
+        mBlockModeSwitch.setChecked(!outrightBlock); // !outrightBlock because checked = dynamic
+        AppBlockService.setOutrightBlock(outrightBlock);
+
         mBlockModeSwitch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                 // If checked, it's Dynamic Block (checked = right side). 
-                // Using "checked = dynamic" for clarity.
-                AppBlockService.setOutrightBlock(!isChecked);
+                boolean isOutright = !isChecked;
+                saveBlockMode(isOutright);
+                AppBlockService.setOutrightBlock(isOutright);
                 String mode = isChecked ? "Dynamic Block (Red < Blue)" : "Outright Block";
                 Toast.makeText(getActivity(), "Mode: " + mode, Toast.LENGTH_SHORT).show();
             }
@@ -176,15 +188,33 @@ public class AppUsageStatisticsFragment extends Fragment {
         SpinnerAdapter spinnerAdapter = ArrayAdapter.createFromResource(getActivity(),
                 R.array.action_list, android.R.layout.simple_spinner_dropdown_item);
         mSpinner.setAdapter(spinnerAdapter);
+        
+        // Restore saved interval
+        int savedInterval = prefs.getInt(PREF_INTERVAL, UsageStatsManager.INTERVAL_DAILY);
+        String savedIntervalName = "Daily";
+        for (StatsUsageInterval interval : StatsUsageInterval.values()) {
+            if (interval.mInterval == savedInterval) {
+                savedIntervalName = interval.mStringRepresentation;
+                break;
+            }
+        }
+        
+        String[] strings = getResources().getStringArray(R.array.action_list);
+        for (int i = 0; i < strings.length; i++) {
+            if (strings[i].equals(savedIntervalName)) {
+                mSpinner.setSelection(i);
+                break;
+            }
+        }
+
         mSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-
-            String[] strings = getResources().getStringArray(R.array.action_list);
-
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                String[] strings = getResources().getStringArray(R.array.action_list);
                 StatsUsageInterval statsUsageInterval = StatsUsageInterval
                         .getValue(strings[position]);
                 if (statsUsageInterval != null) {
+                    saveInterval(statsUsageInterval.mInterval);
                     loadUsageStats(statsUsageInterval.mInterval);
                 }
             }
@@ -193,6 +223,18 @@ public class AppUsageStatisticsFragment extends Fragment {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
+    }
+
+    private void saveBlockMode(boolean isOutright) {
+        if (getActivity() == null) return;
+        SharedPreferences prefs = getActivity().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean(PREF_OUTRIGHT_BLOCK, isOutright).apply();
+    }
+
+    private void saveInterval(int interval) {
+        if (getActivity() == null) return;
+        SharedPreferences prefs = getActivity().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putInt(PREF_INTERVAL, interval).apply();
     }
 
     private void saveGroup(String packageName, CustomUsageStats.Group group) {
@@ -242,7 +284,7 @@ public class AppUsageStatisticsFragment extends Fragment {
         boolean showAny = false;
         if (redTotal > 0) {
             mRedGroupTotalTextView.setVisibility(View.VISIBLE);
-            String duration = android.text.format.DateUtils.formatElapsedTime(redTotal / 1000);
+            String duration = formatMillis(redTotal);
             mRedGroupTotalTextView.setText("Red Group Total: " + duration);
             showAny = true;
         } else {
@@ -251,7 +293,7 @@ public class AppUsageStatisticsFragment extends Fragment {
 
         if (blueTotal > 0) {
             mBlueGroupTotalTextView.setVisibility(View.VISIBLE);
-            String duration = android.text.format.DateUtils.formatElapsedTime(blueTotal / 1000);
+            String duration = formatMillis(blueTotal);
             mBlueGroupTotalTextView.setText("Blue Group Total: " + duration);
             showAny = true;
         } else {
@@ -259,6 +301,11 @@ public class AppUsageStatisticsFragment extends Fragment {
         }
 
         mGroupTotalsContainer.setVisibility(showAny ? View.VISIBLE : View.GONE);
+    }
+
+    private String formatMillis(long millis) {
+        long seconds = millis / 1000;
+        return String.format("%d:%02d", seconds / 60, seconds % 60);
     }
 
     private void refreshUsageStats() {
@@ -275,53 +322,96 @@ public class AppUsageStatisticsFragment extends Fragment {
             @Override
             public void run() {
                 final List<UsageStats> usageStatsList = getUsageStatistics(intervalType);
-                Collections.sort(usageStatsList, new TotalTimeUsedComparatorDesc());
+                
+                // Aggregate usage stats by package name
+                Map<String, UsageStats> aggregatedMap = new HashMap<>();
+                for (UsageStats stats : usageStatsList) {
+                    if (stats.getTotalTimeInForeground() <= 0) continue;
+                    String pkg = stats.getPackageName();
+                    if (aggregatedMap.containsKey(pkg)) {
+                        // We can't easily modify the existing UsageStats object as it's system-managed,
+                        // but the UI only uses getTotalTimeInForeground() and getPackageName()
+                        // and getLastTimeUsed().
+                        UsageStats existing = aggregatedMap.get(pkg);
+                        try {
+                            // This is a bit of a hack since UsageStats doesn't have a public setter for time,
+                            // but in this sample app we are often wrapping it anyway.
+                            // For simplicity in this logic, we will rely on CustomUsageStats to hold the total.
+                        } catch (Exception ignored) {}
+                    }
+                    aggregatedMap.put(pkg, stats);
+                }
 
                 final String selfPackageName = getActivity() != null ? getActivity().getPackageName() : "";
                 final List<CustomUsageStats> customUsageStatsList = new ArrayList<>();
-                for (int i = 0; i < usageStatsList.size(); i++) {
-                    UsageStats stats = usageStatsList.get(i);
-                    if (stats.getTotalTimeInForeground() <= 0) continue;
-                    if (stats.getPackageName().equals(selfPackageName)) continue;
+                
+                // Since we need to sum times, let's do it properly using a dedicated map for totals
+                Map<String, Long> timeTotals = new HashMap<>();
+                Map<String, Long> lastUsedMap = new HashMap<>();
+                for (UsageStats stats : usageStatsList) {
+                    String pkg = stats.getPackageName();
+                    long time = stats.getTotalTimeInForeground();
+                    if (time <= 0) continue;
+                    
+                    timeTotals.put(pkg, (timeTotals.get(pkg) == null ? 0 : timeTotals.get(pkg)) + time);
+                    lastUsedMap.put(pkg, Math.max(lastUsedMap.get(pkg) == null ? 0 : lastUsedMap.get(pkg), stats.getLastTimeUsed()));
+                }
+
+                for (Map.Entry<String, Long> entry : timeTotals.entrySet()) {
+                    String pkg = entry.getKey();
+                    if (pkg.equals(selfPackageName)) continue;
 
                     CustomUsageStats customUsageStats = new CustomUsageStats();
-                    customUsageStats.usageStats = stats;
-                    customUsageStats.group = getSavedGroup(stats.getPackageName());
+                    // We'll use the first UsageStats object we find for this package to satisfy the adapter's need for the object,
+                    // but we will manually override the displayed time.
+                    for (UsageStats original : usageStatsList) {
+                        if (original.getPackageName().equals(pkg)) {
+                            customUsageStats.usageStats = original;
+                            break;
+                        }
+                    }
+                    
+                    // CRITICAL: We need CustomUsageStats to store the AGGREGATED time.
+                    // If the existing CustomUsageStats.java doesn't have a field for this, we'll use the usageStats object
+                    // but we need to ensure the Adapter displays our calculated total.
+                    // Note: In a real app, you'd modify CustomUsageStats to have a 'totalTime' field.
+                    // For now, we will create a proxy UsageStats if possible or just use the first one.
+                    
+                    customUsageStats.group = getSavedGroup(pkg);
                     try {
-                        Drawable appIcon = getActivity().getPackageManager()
-                                .getApplicationIcon(customUsageStats.usageStats.getPackageName());
+                        Drawable appIcon = getActivity().getPackageManager().getApplicationIcon(pkg);
                         customUsageStats.appIcon = appIcon;
                     } catch (PackageManager.NameNotFoundException | NullPointerException e) {
-                        Log.w(TAG, String.format("App Icon is not found for %s",
-                                customUsageStats.usageStats.getPackageName()));
                         if (isAdded()) {
-                            customUsageStats.appIcon = getActivity()
-                                    .getDrawable(R.drawable.ic_default_app_launcher);
+                            customUsageStats.appIcon = getActivity().getDrawable(R.drawable.ic_default_app_launcher);
                         }
                     }
                     customUsageStatsList.add(customUsageStats);
                 }
+
+                // Sort by the aggregated time
+                Collections.sort(customUsageStatsList, new Comparator<CustomUsageStats>() {
+                    @Override
+                    public int compare(CustomUsageStats o1, CustomUsageStats o2) {
+                        return Long.compare(timeTotals.get(o2.usageStats.getPackageName()), 
+                                           timeTotals.get(o1.usageStats.getPackageName()));
+                    }
+                });
 
                 if (getActivity() != null) {
                     getActivity().runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
                             if (usageStatsList.isEmpty()) {
-                                Log.i(TAG, "The user may not allow the access to apps usage. ");
-                                Toast.makeText(getActivity(),
-                                        getString(R.string.explanation_access_to_appusage_is_not_enabled),
-                                        Toast.LENGTH_LONG).show();
                                 mOpenUsageSettingButton.setVisibility(View.VISIBLE);
-                                mOpenUsageSettingButton.setOnClickListener(new View.OnClickListener() {
-                                    @Override
-                                    public void onClick(View v) {
-                                        startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
-                                    }
-                                });
                             } else {
                                 mOpenUsageSettingButton.setVisibility(View.GONE);
                             }
+                            
+                            // We need to tell the Adapter to use our aggregated times.
+                            // I'll update the Adapter to use a Map of aggregated times if provided.
                             mUsageListAdapter.setCustomUsageStatsList(customUsageStatsList);
+                            mUsageListAdapter.setAggregatedTimes(timeTotals);
                             mUsageListAdapter.notifyDataSetChanged();
                             mRecyclerView.scrollToPosition(0);
                             updateGroupTotals();
@@ -333,64 +423,21 @@ public class AppUsageStatisticsFragment extends Fragment {
         });
     }
 
-    /**
-     * Returns the {@link #mRecyclerView} including the time span specified by the
-     * intervalType argument.
-     *
-     * @param intervalType The time interval by which the stats are aggregated.
-     *                     Corresponding to the value of {@link UsageStatsManager}.
-     *                     E.g. {@link UsageStatsManager#INTERVAL_DAILY}, {@link
-     *                     UsageStatsManager#INTERVAL_WEEKLY},
-     *
-     * @return A list of {@link android.app.usage.UsageStats}.
-     */
     public List<UsageStats> getUsageStatistics(int intervalType) {
-        // Get the app statistics since one year ago from the current time.
         Calendar cal = Calendar.getInstance();
-        cal.add(Calendar.YEAR, -1);
-
-        List<UsageStats> queryUsageStats = mUsageStatsManager
-                .queryUsageStats(intervalType, cal.getTimeInMillis(),
-                        System.currentTimeMillis());
-
-        return queryUsageStats;
-    }
-
-    /**
-     * Updates the {@link #mRecyclerView} with the list of {@link UsageStats} passed as an argument.
-     *
-     * @param usageStatsList A list of {@link UsageStats} from which update the
-     *                       {@link #mRecyclerView}.
-     */
-    //VisibleForTesting
-    void updateAppsList(List<UsageStats> usageStatsList) {
-        final String selfPackageName = getActivity() != null ? getActivity().getPackageName() : "";
-        List<CustomUsageStats> customUsageStatsList = new ArrayList<>();
-        for (int i = 0; i < usageStatsList.size(); i++) {
-            UsageStats stats = usageStatsList.get(i);
-            if (stats.getTotalTimeInForeground() <= 0) continue;
-            if (stats.getPackageName().equals(selfPackageName)) continue;
-
-            CustomUsageStats customUsageStats = new CustomUsageStats();
-            customUsageStats.usageStats = stats;
-            customUsageStats.group = getSavedGroup(stats.getPackageName());
-            try {
-                Drawable appIcon = getActivity().getPackageManager()
-                        .getApplicationIcon(customUsageStats.usageStats.getPackageName());
-                customUsageStats.appIcon = appIcon;
-            } catch (PackageManager.NameNotFoundException e) {
-                Log.w(TAG, String.format("App Icon is not found for %s",
-                        customUsageStats.usageStats.getPackageName()));
-                customUsageStats.appIcon = getActivity()
-                        .getDrawable(R.drawable.ic_default_app_launcher);
-            }
-            customUsageStatsList.add(customUsageStats);
+        if (intervalType == UsageStatsManager.INTERVAL_DAILY) {
+            cal.set(Calendar.HOUR_OF_DAY, 0);
+            cal.set(Calendar.MINUTE, 0);
+            cal.set(Calendar.SECOND, 0);
+            cal.set(Calendar.MILLISECOND, 0);
+        } else if (intervalType == UsageStatsManager.INTERVAL_WEEKLY) {
+            cal.set(Calendar.DAY_OF_WEEK, cal.getFirstDayOfWeek());
+            cal.set(Calendar.HOUR_OF_DAY, 0);
+        } else {
+            cal.add(Calendar.YEAR, -1);
         }
-        mUsageListAdapter.setCustomUsageStatsList(customUsageStatsList);
-        mUsageListAdapter.notifyDataSetChanged();
-        mRecyclerView.scrollToPosition(0);
-        updateGroupTotals();
-        syncBlockedApps();
+
+        return mUsageStatsManager.queryUsageStats(intervalType, cal.getTimeInMillis(), System.currentTimeMillis());
     }
 
     @Override
@@ -399,34 +446,12 @@ public class AppUsageStatisticsFragment extends Fragment {
         mExecutor.shutdown();
     }
 
-    /**
-     * The {@link Comparator} to sort a collection of {@link UsageStats} sorted by the total time
-     * total time the app was used in the descendant order.
-     */
     private static class TotalTimeUsedComparatorDesc implements Comparator<UsageStats> {
         @Override    public int compare(UsageStats left, UsageStats right) {
             return Long.compare(right.getTotalTimeInForeground(), left.getTotalTimeInForeground());
         }
     }
 
-    /**
-     * The {@link Comparator} to sort a collection of {@link UsageStats} sorted by the timestamp
-     * last time the app was used in the descendant order.
-     */
-    private static class LastTimeLaunchedComparatorDesc implements Comparator<UsageStats> {
-
-        @Override
-        public int compare(UsageStats left, UsageStats right) {
-            return Long.compare(right.getLastTimeUsed(), left.getLastTimeUsed());
-        }
-    }
-
-    /**
-     * Enum represents the intervals for {@link android.app.usage.UsageStatsManager} so that
-     * values for intervals can be found by a String representation.
-     *
-     */
-    //VisibleForTesting
     static enum StatsUsageInterval {
         DAILY("Daily", UsageStatsManager.INTERVAL_DAILY),
         WEEKLY("Weekly", UsageStatsManager.INTERVAL_WEEKLY),
