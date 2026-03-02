@@ -45,6 +45,8 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Fragment that demonstrates how to use App Usage Statistics API.
@@ -59,7 +61,10 @@ public class AppUsageStatisticsFragment extends Fragment {
     RecyclerView mRecyclerView;
     RecyclerView.LayoutManager mLayoutManager;
     Button mOpenUsageSettingButton;
+    Button mRefreshButton;
     Spinner mSpinner;
+
+    private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
 
     /**
      * Use this factory method to create a new instance of
@@ -100,6 +105,13 @@ public class AppUsageStatisticsFragment extends Fragment {
         mRecyclerView.scrollToPosition(0);
         mRecyclerView.setAdapter(mUsageListAdapter);
         mOpenUsageSettingButton = (Button) rootView.findViewById(R.id.button_open_usage_setting);
+        mRefreshButton = (Button) rootView.findViewById(R.id.button_refresh);
+        mRefreshButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                refreshUsageStats();
+            }
+        });
         mSpinner = (Spinner) rootView.findViewById(R.id.spinner_time_span);
         SpinnerAdapter spinnerAdapter = ArrayAdapter.createFromResource(getActivity(),
                 R.array.action_list, android.R.layout.simple_spinner_dropdown_item);
@@ -113,14 +125,78 @@ public class AppUsageStatisticsFragment extends Fragment {
                 StatsUsageInterval statsUsageInterval = StatsUsageInterval
                         .getValue(strings[position]);
                 if (statsUsageInterval != null) {
-                    List<UsageStats> usageStatsList = getUsageStatistics(statsUsageInterval.mInterval);
-                    Collections.sort(usageStatsList, new TotalTimeUsedComparatorDesc());
-                    updateAppsList(usageStatsList);
+                    loadUsageStats(statsUsageInterval.mInterval);
                 }
             }
 
             @Override
             public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+    }
+
+    private void refreshUsageStats() {
+        if (mSpinner == null) return;
+        String selectedItem = (String) mSpinner.getSelectedItem();
+        StatsUsageInterval statsUsageInterval = StatsUsageInterval.getValue(selectedItem);
+        if (statsUsageInterval != null) {
+            loadUsageStats(statsUsageInterval.mInterval);
+        }
+    }
+
+    private void loadUsageStats(final int intervalType) {
+        mExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                final List<UsageStats> usageStatsList = getUsageStatistics(intervalType);
+                Collections.sort(usageStatsList, new TotalTimeUsedComparatorDesc());
+
+                final List<CustomUsageStats> customUsageStatsList = new ArrayList<>();
+                for (int i = 0; i < usageStatsList.size(); i++) {
+                    UsageStats stats = usageStatsList.get(i);
+                    if (stats.getTotalTimeInForeground() <= 0) continue;
+                    CustomUsageStats customUsageStats = new CustomUsageStats();
+                    customUsageStats.usageStats = stats;
+                    try {
+                        Drawable appIcon = getActivity().getPackageManager()
+                                .getApplicationIcon(customUsageStats.usageStats.getPackageName());
+                        customUsageStats.appIcon = appIcon;
+                    } catch (PackageManager.NameNotFoundException | NullPointerException e) {
+                        Log.w(TAG, String.format("App Icon is not found for %s",
+                                customUsageStats.usageStats.getPackageName()));
+                        if (isAdded()) {
+                            customUsageStats.appIcon = getActivity()
+                                    .getDrawable(R.drawable.ic_default_app_launcher);
+                        }
+                    }
+                    customUsageStatsList.add(customUsageStats);
+                }
+
+                if (getActivity() != null) {
+                    getActivity().runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (usageStatsList.isEmpty()) {
+                                Log.i(TAG, "The user may not allow the access to apps usage. ");
+                                Toast.makeText(getActivity(),
+                                        getString(R.string.explanation_access_to_appusage_is_not_enabled),
+                                        Toast.LENGTH_LONG).show();
+                                mOpenUsageSettingButton.setVisibility(View.VISIBLE);
+                                mOpenUsageSettingButton.setOnClickListener(new View.OnClickListener() {
+                                    @Override
+                                    public void onClick(View v) {
+                                        startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+                                    }
+                                });
+                            } else {
+                                mOpenUsageSettingButton.setVisibility(View.GONE);
+                            }
+                            mUsageListAdapter.setCustomUsageStatsList(customUsageStatsList);
+                            mUsageListAdapter.notifyDataSetChanged();
+                            mRecyclerView.scrollToPosition(0);
+                        }
+                    });
+                }
             }
         });
     }
@@ -145,19 +221,6 @@ public class AppUsageStatisticsFragment extends Fragment {
                 .queryUsageStats(intervalType, cal.getTimeInMillis(),
                         System.currentTimeMillis());
 
-        if (queryUsageStats.size() == 0) {
-            Log.i(TAG, "The user may not allow the access to apps usage. ");
-            Toast.makeText(getActivity(),
-                    getString(R.string.explanation_access_to_appusage_is_not_enabled),
-                    Toast.LENGTH_LONG).show();
-            mOpenUsageSettingButton.setVisibility(View.VISIBLE);
-            mOpenUsageSettingButton.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
-                }
-            });
-        }
         return queryUsageStats;
     }
 
@@ -191,6 +254,13 @@ public class AppUsageStatisticsFragment extends Fragment {
         mUsageListAdapter.notifyDataSetChanged();
         mRecyclerView.scrollToPosition(0);
     }
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        mExecutor.shutdown();
+    }
+
     /**
      * The {@link Comparator} to sort a collection of {@link UsageStats} sorted by the total time
      * total time the app was used in the descendant order.
