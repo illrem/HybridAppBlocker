@@ -26,4 +26,10 @@ public class CustomUsageStats {
     public UsageStats usageStats;
     public Drawable appIcon;
     public long totalTimeInForeground;
+
+    public enum Group {
+        NONE, RED, BLUE
+    }
+
+    public Group group = Group.NONE;
 }

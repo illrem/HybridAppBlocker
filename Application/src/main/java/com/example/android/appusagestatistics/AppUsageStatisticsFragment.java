@@ -33,6 +33,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.Spinner;
 import android.widget.SpinnerAdapter;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -63,6 +64,10 @@ public class AppUsageStatisticsFragment extends Fragment {
     Button mOpenUsageSettingButton;
     Button mRefreshButton;
     Spinner mSpinner;
+
+    private View mGroupTotalsContainer;
+    private TextView mRedGroupTotalTextView;
+    private TextView mBlueGroupTotalTextView;
 
     private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
 
@@ -100,6 +105,12 @@ public class AppUsageStatisticsFragment extends Fragment {
         super.onViewCreated(rootView, savedInstanceState);
 
         mUsageListAdapter = new UsageListAdapter();
+        mUsageListAdapter.setOnGroupChangeListener(new UsageListAdapter.OnGroupChangeListener() {
+            @Override
+            public void onGroupChanged() {
+                updateGroupTotals();
+            }
+        });
         mRecyclerView = (RecyclerView) rootView.findViewById(R.id.recyclerview_app_usage);
         mLayoutManager = mRecyclerView.getLayoutManager();
         mRecyclerView.scrollToPosition(0);
@@ -112,6 +123,11 @@ public class AppUsageStatisticsFragment extends Fragment {
                 refreshUsageStats();
             }
         });
+
+        mGroupTotalsContainer = rootView.findViewById(R.id.group_totals_container);
+        mRedGroupTotalTextView = rootView.findViewById(R.id.textview_red_group_total);
+        mBlueGroupTotalTextView = rootView.findViewById(R.id.textview_blue_group_total);
+
         mSpinner = (Spinner) rootView.findViewById(R.id.spinner_time_span);
         SpinnerAdapter spinnerAdapter = ArrayAdapter.createFromResource(getActivity(),
                 R.array.action_list, android.R.layout.simple_spinner_dropdown_item);
@@ -133,6 +149,40 @@ public class AppUsageStatisticsFragment extends Fragment {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
+    }
+
+    private void updateGroupTotals() {
+        long redTotal = 0;
+        long blueTotal = 0;
+        List<CustomUsageStats> list = mUsageListAdapter.getCustomUsageStatsList();
+        for (CustomUsageStats stats : list) {
+            if (stats.group == CustomUsageStats.Group.RED) {
+                redTotal += stats.usageStats.getTotalTimeInForeground();
+            } else if (stats.group == CustomUsageStats.Group.BLUE) {
+                blueTotal += stats.usageStats.getTotalTimeInForeground();
+            }
+        }
+
+        boolean showAny = false;
+        if (redTotal > 0) {
+            mRedGroupTotalTextView.setVisibility(View.VISIBLE);
+            String duration = android.text.format.DateUtils.formatElapsedTime(redTotal / 1000);
+            mRedGroupTotalTextView.setText("Red Group Total: " + duration);
+            showAny = true;
+        } else {
+            mRedGroupTotalTextView.setVisibility(View.GONE);
+        }
+
+        if (blueTotal > 0) {
+            mBlueGroupTotalTextView.setVisibility(View.VISIBLE);
+            String duration = android.text.format.DateUtils.formatElapsedTime(blueTotal / 1000);
+            mBlueGroupTotalTextView.setText("Blue Group Total: " + duration);
+            showAny = true;
+        } else {
+            mBlueGroupTotalTextView.setVisibility(View.GONE);
+        }
+
+        mGroupTotalsContainer.setVisibility(showAny ? View.VISIBLE : View.GONE);
     }
 
     private void refreshUsageStats() {
@@ -194,6 +244,7 @@ public class AppUsageStatisticsFragment extends Fragment {
                             mUsageListAdapter.setCustomUsageStatsList(customUsageStatsList);
                             mUsageListAdapter.notifyDataSetChanged();
                             mRecyclerView.scrollToPosition(0);
+                            updateGroupTotals();
                         }
                     });
                 }
@@ -253,6 +304,7 @@ public class AppUsageStatisticsFragment extends Fragment {
         mUsageListAdapter.setCustomUsageStatsList(customUsageStatsList);
         mUsageListAdapter.notifyDataSetChanged();
         mRecyclerView.scrollToPosition(0);
+        updateGroupTotals();
     }
 
     @Override

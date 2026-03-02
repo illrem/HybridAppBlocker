@@ -16,6 +16,7 @@
 
 package com.example.android.appusagestatistics;
 
+import android.graphics.Color;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,7 +29,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -39,6 +39,11 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
 
     private List<CustomUsageStats> mCustomUsageStatsList = new ArrayList<>();
     private final DateFormat mDateFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault());
+    private OnGroupChangeListener mOnGroupChangeListener;
+
+    public interface OnGroupChangeListener {
+        void onGroupChanged();
+    }
 
     /**
      * Provide a reference to the type of views that you are using (custom ViewHolder)
@@ -47,12 +52,14 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
         private final TextView mPackageName;
         private final TextView mLastTimeUsed;
         private final ImageView mAppIcon;
+        private final View mRowLayout;
 
         public ViewHolder(View v) {
             super(v);
             mPackageName = (TextView) v.findViewById(R.id.textview_package_name);
             mLastTimeUsed = (TextView) v.findViewById(R.id.textview_last_time_used);
             mAppIcon = (ImageView) v.findViewById(R.id.app_icon);
+            mRowLayout = v.findViewById(R.id.row_layout);
         }
 
         public TextView getLastTimeUsed() {
@@ -66,9 +73,17 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
         public ImageView getAppIcon() {
             return mAppIcon;
         }
+
+        public View getRowLayout() {
+            return mRowLayout;
+        }
     }
 
     public UsageListAdapter() {
+    }
+
+    public void setOnGroupChangeListener(OnGroupChangeListener listener) {
+        mOnGroupChangeListener = listener;
     }
 
     @NonNull
@@ -81,18 +96,46 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
 
     @Override
     public void onBindViewHolder(@NonNull ViewHolder viewHolder, final int position) {
+        final CustomUsageStats customUsageStats = mCustomUsageStatsList.get(position);
         viewHolder.getPackageName().setText(
-                mCustomUsageStatsList.get(position).usageStats.getPackageName());
+                customUsageStats.usageStats.getPackageName());
 
-        //long lastTimeUsed = mCustomUsageStatsList.get(position).usageStats.getLastTimeUsed();
-        //viewHolder.getLastTimeUsed().setText(mDateFormat.format(new Date(lastTimeUsed)));
-
-        long totalTimeMs = mCustomUsageStatsList.get(position).usageStats.getTotalTimeInForeground();
+        long totalTimeMs = customUsageStats.usageStats.getTotalTimeInForeground();
         String duration = android.text.format.DateUtils.formatElapsedTime(totalTimeMs / 1000);
         viewHolder.getLastTimeUsed().setText(duration);
 
+        viewHolder.getAppIcon().setImageDrawable(customUsageStats.appIcon);
 
-        viewHolder.getAppIcon().setImageDrawable(mCustomUsageStatsList.get(position).appIcon);
+        // Set background color based on group
+        switch (customUsageStats.group) {
+            case RED:
+                viewHolder.getRowLayout().setBackgroundColor(0x33FF0000); // Semi-transparent red
+                break;
+            case BLUE:
+                viewHolder.getRowLayout().setBackgroundColor(0x330000FF); // Semi-transparent blue
+                break;
+            default:
+                viewHolder.getRowLayout().setBackgroundColor(Color.TRANSPARENT);
+                break;
+        }
+
+        viewHolder.getRowLayout().setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                // Cycle through groups: NONE -> RED -> BLUE -> NONE
+                if (customUsageStats.group == CustomUsageStats.Group.NONE) {
+                    customUsageStats.group = CustomUsageStats.Group.RED;
+                } else if (customUsageStats.group == CustomUsageStats.Group.RED) {
+                    customUsageStats.group = CustomUsageStats.Group.BLUE;
+                } else {
+                    customUsageStats.group = CustomUsageStats.Group.NONE;
+                }
+                notifyItemChanged(position);
+                if (mOnGroupChangeListener != null) {
+                    mOnGroupChangeListener.onGroupChanged();
+                }
+            }
+        });
     }
 
     @Override
@@ -102,5 +145,9 @@ public class UsageListAdapter extends RecyclerView.Adapter<UsageListAdapter.View
 
     public void setCustomUsageStatsList(List<CustomUsageStats> customUsageStats) {
         mCustomUsageStatsList = customUsageStats;
+    }
+
+    public List<CustomUsageStats> getCustomUsageStatsList() {
+        return mCustomUsageStatsList;
     }
 }
