@@ -45,7 +45,9 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -92,6 +94,10 @@ public class AppUsageStatisticsFragment extends Fragment {
 
         mUsageStatsManager = (UsageStatsManager) getActivity()
                 .getSystemService(Context.USAGE_STATS_SERVICE);
+
+        // Start the blocking service
+        Intent serviceIntent = new Intent(getActivity(), AppBlockService.class);
+        getActivity().startService(serviceIntent);
     }
 
     @Override
@@ -109,6 +115,7 @@ public class AppUsageStatisticsFragment extends Fragment {
             @Override
             public void onGroupChanged() {
                 updateGroupTotals();
+                syncBlockedApps();
             }
         });
         mRecyclerView = (RecyclerView) rootView.findViewById(R.id.recyclerview_app_usage);
@@ -149,6 +156,17 @@ public class AppUsageStatisticsFragment extends Fragment {
             public void onNothingSelected(AdapterView<?> parent) {
             }
         });
+    }
+
+    private void syncBlockedApps() {
+        Set<String> blockedPackages = new HashSet<>();
+        List<CustomUsageStats> list = mUsageListAdapter.getCustomUsageStatsList();
+        for (CustomUsageStats stats : list) {
+            if (stats.group == CustomUsageStats.Group.RED) {
+                blockedPackages.add(stats.usageStats.getPackageName());
+            }
+        }
+        AppBlockService.setBlockedPackages(blockedPackages);
     }
 
     private void updateGroupTotals() {
@@ -201,10 +219,13 @@ public class AppUsageStatisticsFragment extends Fragment {
                 final List<UsageStats> usageStatsList = getUsageStatistics(intervalType);
                 Collections.sort(usageStatsList, new TotalTimeUsedComparatorDesc());
 
+                final String selfPackageName = getActivity() != null ? getActivity().getPackageName() : "";
                 final List<CustomUsageStats> customUsageStatsList = new ArrayList<>();
                 for (int i = 0; i < usageStatsList.size(); i++) {
                     UsageStats stats = usageStatsList.get(i);
                     if (stats.getTotalTimeInForeground() <= 0) continue;
+                    if (stats.getPackageName().equals(selfPackageName)) continue;
+
                     CustomUsageStats customUsageStats = new CustomUsageStats();
                     customUsageStats.usageStats = stats;
                     try {
@@ -245,6 +266,7 @@ public class AppUsageStatisticsFragment extends Fragment {
                             mUsageListAdapter.notifyDataSetChanged();
                             mRecyclerView.scrollToPosition(0);
                             updateGroupTotals();
+                            syncBlockedApps();
                         }
                     });
                 }
@@ -283,10 +305,13 @@ public class AppUsageStatisticsFragment extends Fragment {
      */
     //VisibleForTesting
     void updateAppsList(List<UsageStats> usageStatsList) {
+        final String selfPackageName = getActivity() != null ? getActivity().getPackageName() : "";
         List<CustomUsageStats> customUsageStatsList = new ArrayList<>();
         for (int i = 0; i < usageStatsList.size(); i++) {
             UsageStats stats = usageStatsList.get(i);
             if (stats.getTotalTimeInForeground() <= 0) continue;
+            if (stats.getPackageName().equals(selfPackageName)) continue;
+
             CustomUsageStats customUsageStats = new CustomUsageStats();
             customUsageStats.usageStats = stats;
             try {
@@ -305,6 +330,7 @@ public class AppUsageStatisticsFragment extends Fragment {
         mUsageListAdapter.notifyDataSetChanged();
         mRecyclerView.scrollToPosition(0);
         updateGroupTotals();
+        syncBlockedApps();
     }
 
     @Override
