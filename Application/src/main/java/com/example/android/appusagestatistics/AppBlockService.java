@@ -43,6 +43,9 @@ public class AppBlockService extends Service {
     
     private String mCurrentForegroundPackage = null;
     private long mLastBlockToastTime = 0;
+    
+    private Runnable mBlockTimerTask = null;
+    private String mTimerPackage = null;
 
     public static void setBlockedPackages(Set<String> blockedPackages) {
         sBlockedPackages = blockedPackages;
@@ -89,20 +92,54 @@ public class AppBlockService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "Service onStartCommand called");
         mHandler.removeCallbacks(mCheckTask);
+        
+        // Initial foreground app detection
+        UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
+        mCurrentForegroundPackage = getInitialForegroundPackage(usm);
+        
         mHandler.post(mCheckTask);
         return START_STICKY;
+    }
+
+    private String getInitialForegroundPackage(UsageStatsManager usm) {
+        long time = System.currentTimeMillis();
+        List<UsageStats> appList = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY,
+                time - 1000 * 60 * 60, time);
+        
+        if (appList != null && !appList.isEmpty()) {
+            UsageStats lastStats = null;
+            for (UsageStats usageStats : appList) {
+                if (lastStats == null || usageStats.getLastTimeUsed() > lastStats.getLastTimeUsed()) {
+                    lastStats = usageStats;
+                }
+            }
+            if (lastStats != null) {
+                return lastStats.getPackageName();
+            }
+        }
+        return null;
     }
 
     private void checkForegroundApp() {
         UsageStatsManager usm = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
         long time = System.currentTimeMillis();
         
+        String previousPackage = mCurrentForegroundPackage;
         UsageEvents events = usm.queryEvents(time - 2000, time);
         UsageEvents.Event event = new UsageEvents.Event();
         while (events.hasNextEvent()) {
             events.getNextEvent(event);
             if (event.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                 mCurrentForegroundPackage = event.getPackageName();
+            }
+        }
+
+        if (mCurrentForegroundPackage != null && !mCurrentForegroundPackage.equals(previousPackage)) {
+            if (mBlockTimerTask != null) {
+                mHandler.removeCallbacks(mBlockTimerTask);
+                mBlockTimerTask = null;
+                mTimerPackage = null;
+                Log.d(TAG, "Cancelled block timer - app changed from " + previousPackage + " to " + mCurrentForegroundPackage);
             }
         }
 
@@ -128,6 +165,10 @@ public class AppBlockService extends Service {
     }
 
     private void checkDynamicBlock(UsageStatsManager usm, String currentApp) {
+        if (mBlockTimerTask != null && currentApp.equals(mTimerPackage)) {
+            return;
+        }
+
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         int interval = prefs.getInt(PREF_INTERVAL, UsageStatsManager.INTERVAL_DAILY);
         
@@ -167,6 +208,21 @@ public class AppBlockService extends Service {
             String reason = String.format("Restricted (%s) >= Productive (%s)", redStr, blueStr);
             Log.i(TAG, "Dynamic blocking app: " + currentApp + " " + reason);
             blockApp(currentApp, reason);
+        } else {
+            long diff = blueTotal - redTotal;
+            Log.d(TAG, "Starting block timer for " + currentApp + " in " + diff + "ms");
+            mTimerPackage = currentApp;
+            mBlockTimerTask = new Runnable() {
+                @Override
+                public void run() {
+                    Log.i(TAG, "Block timer expired for " + currentApp);
+                    blockApp(currentApp, "Usage limit reached.");
+                    mBlockTimerTask = null;
+                    mTimerPackage = null;
+                }
+            };
+            mHandler.postDelayed(mBlockTimerTask, diff);
+            Toast.makeText(this, "Remaining time: " + formatMillis(diff), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -234,6 +290,9 @@ public class AppBlockService extends Service {
         Log.d(TAG, "Service Destroyed");
         super.onDestroy();
         mHandler.removeCallbacks(mCheckTask);
+        if (mBlockTimerTask != null) {
+            mHandler.removeCallbacks(mBlockTimerTask);
+        }
     }
 
     @Nullable
