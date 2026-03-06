@@ -12,8 +12,6 @@ android {
         targetSdkVersion 34
         versionCode 1
         versionName "1.0"
-
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -32,10 +30,6 @@ android {
         main {
             java.srcDirs = ['src/main/java', 'src/common/java', 'src/template/java']
             res.srcDirs = ['src/main/res', 'src/common/res', 'src/template/res']
-        }
-        androidTest {
-            setRoot('tests')
-            java.srcDirs = ['tests/src']
         }
     }
 }
